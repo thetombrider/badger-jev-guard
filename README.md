@@ -46,6 +46,7 @@ and caches identical allowed calls until the next user message.
 
 - Tool arguments, your last five messages and the agent's last reply are sent to TypeSafe.
   Arguments can contain file contents or secrets.
+  Files, MCP resources and skills attached to a message are left out.
 - Badger allows a call if the plugin process itself crashes or cannot start.
 - Jev can be wrong. This does not replace a sandbox or limited credentials.
 
