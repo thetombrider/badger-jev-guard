@@ -188,6 +188,14 @@ class GuardTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.key_path))
         self.assertEqual(self.fire(g)["action"], "ask")
 
+    def test_logout_drops_a_key_that_another_session_removed(self):
+        g = self.guard(TYPESAFE_API_KEY="")
+        self.jev(g, "login", "new-key")
+        os.unlink(self.key_path)
+        self.jev(g, "logout")
+        self.assertEqual(self.fire(g)["action"], "ask")
+        self.assertEqual(len(self.srv.requests), 1)
+
     def test_failed_or_cancelled_login_keeps_the_current_key(self):
         g = self.guard()
         self.srv.statuses = [401]

@@ -227,6 +227,7 @@ class Guard:
         try:
             os.unlink(self.key_path)
         except FileNotFoundError:
+            self.load_credentials()
             return "No saved TypeSafe key.", False
         except OSError as err:
             return f"Could not remove the saved key: {err}.", True
