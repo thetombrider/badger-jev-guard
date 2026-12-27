@@ -1,0 +1,6 @@
+{
+  "name": "jev-guard",
+  "version": "0.1.0",
+  "description": "Checks every tool call with TypeSafe's Jev before it runs",
+  "entry": ["python3", "plugin.py"]
+}
