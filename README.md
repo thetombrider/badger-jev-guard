@@ -8,10 +8,14 @@ It needs Python 3 and an OpenRouter or TypeSafe API key, and has no other depend
 ```sh
 mkdir -p ~/.badger/plugins
 cp -R examples/plugins/jev-guard ~/.badger/plugins/
-export OPENROUTER_API_KEY=...   # or TYPESAFE_API_KEY
 ```
 
-Start Badger and use `/jev` to see the last 10 checks with their latency.
+Start Badger and run `/jev login` to paste your TypeSafe API key. The plugin checks it with Jev and
+saves it in `~/.badger/jev-guard.json`, readable only by your user. The key is visible while you type.
+`/jev logout` removes it. You can set `TYPESAFE_API_KEY` or `OPENROUTER_API_KEY` instead; a saved
+key is used first.
+
+`/jev` shows the last 10 checks with their latency.
 
 ## How it decides
 
@@ -37,7 +41,7 @@ and caches identical allowed calls until the next user message.
 
 | Variable | Effect |
 | --- | --- |
-| `TYPESAFE_API_KEY` | Calls TypeSafe directly. Used first if both keys are set. |
+| `TYPESAFE_API_KEY` | Calls TypeSafe directly. Used before `OPENROUTER_API_KEY`. |
 | `OPENROUTER_API_KEY` | Calls Jev through OpenRouter. |
 | `JEV_GUARD_SKIP_TOOLS` | Comma-separated tools to run without a check. Empty by default. |
 | `JEV_GUARD_ON_ERROR=allow` | Allow calls when Jev cannot check them. |
@@ -48,7 +52,8 @@ and caches identical allowed calls until the next user message.
 - The workspace path and tool arguments are sent to TypeSafe, or to OpenRouter and TypeSafe.
   Arguments can contain file contents or secrets.
 - Jev sees the command, not what a script it runs contains.
-- Badger allows a call if the plugin process itself crashes or cannot start.
+- If the plugin crashes or cannot start, Badger falls back to its built-in approvals. Headless runs
+  have none, so calls run unchecked there.
 - Jev can be wrong. This does not replace a sandbox or limited credentials.
 
 ## Test

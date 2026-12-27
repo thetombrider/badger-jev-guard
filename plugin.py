@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -155,20 +156,91 @@ def decide(probs):
     return "allow", detail
 
 
+def load_saved_key(path):
+    try:
+        with open(path) as f:
+            return json.load(f)["typesafe_api_key"].strip()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+
+
+def save_key(path, key):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # mkstemp creates the file readable by its owner only, and the rename keeps that mode.
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({"typesafe_api_key": key}, f)
+        os.replace(tmp, path)
+    except OSError:
+        os.unlink(tmp)
+        raise
+
+
 class Guard:
-    def __init__(self, env):
-        self.api_key, self.url, self.model = "", "", ""
-        for variable, url, model in PROVIDERS:
-            key = env.get(variable, "").strip()
-            if key:
-                self.api_key, self.url, self.model = key, env.get("JEV_GUARD_URL") or url, model
-                break
+    def __init__(self, env, call_host=None):
+        self.env = env
+        self.call_host = call_host
+        self.key_path = os.path.join(env.get("HOME") or os.path.expanduser("~"), ".badger", "jev-guard.json")
         self.skip_tools = {t.strip() for t in env.get("JEV_GUARD_SKIP_TOOLS", "").split(",") if t.strip()}
         self.allow_on_error = env.get("JEV_GUARD_ON_ERROR") == "allow"
         self.has_ui = False
-        self.client = JevClient(self.url, self.api_key)
         self.history = deque(maxlen=10)
         self.allowed = {}
+        self.load_credentials()
+
+    def load_credentials(self):
+        """A key saved by `/jev login` wins over the environment."""
+        saved = load_saved_key(self.key_path)
+        for variable, url, model in PROVIDERS:
+            key = (saved if variable == "TYPESAFE_API_KEY" else "") or self.env.get(variable, "").strip()
+            if key:
+                self.use_key(key, url, model)
+                return
+        self.use_key("", "", "")
+
+    def use_key(self, api_key, url, model):
+        self.api_key, self.model = api_key, model
+        self.url = self.env.get("JEV_GUARD_URL") or url
+        self.client = JevClient(self.url, api_key)
+        self.allowed.clear()
+
+    def login(self):
+        if not self.has_ui:
+            return "Run /jev login in an interactive Badger session, or set TYPESAFE_API_KEY.", True
+        reply = self.call_host("ui/input", {"title": "TypeSafe API key", "placeholder": "Paste your key and press Enter"})
+        key = ((reply or {}).get("value") or "").strip()
+        if not key:
+            return "Login cancelled.", False
+        _, url, model = PROVIDERS[0]
+        try:
+            self.use_key(key, url, model)
+            self.ask_jev(self.request_body("read_file", '{"path":"README.md"}'))
+            save_key(self.key_path, key)
+        except (JevError, OSError, ValueError) as err:
+            self.load_credentials()
+            reason = str(err) if isinstance(err, (JevError, OSError)) else "the key contains invalid characters"
+            return f"The key was not saved: {reason}.", True
+        return f"Logged in to TypeSafe. The key is saved in {self.key_path}.", False
+
+    def logout(self):
+        try:
+            os.unlink(self.key_path)
+        except FileNotFoundError:
+            return "No saved TypeSafe key.", False
+        except OSError as err:
+            return f"Could not remove the saved key: {err}.", True
+        self.load_credentials()
+        return "Removed the saved TypeSafe key." + (" Using the key from the environment." if self.api_key else ""), False
+
+    def run_command(self, args):
+        if args == "login":
+            return self.login()
+        if args == "logout":
+            return self.logout()
+        if args:
+            return "Usage: /jev [login|logout]", True
+        return "\n".join(self.history) or "No tool calls checked yet.", False
 
     def warm_up(self):
         if self.api_key:
@@ -212,7 +284,7 @@ class Guard:
         started = time.monotonic()
         try:
             if not self.api_key:
-                raise JevError("set TYPESAFE_API_KEY or OPENROUTER_API_KEY")
+                raise JevError("no API key; run /jev login")
             body = self.request_body(name, raw_args)
             if body in self.allowed:
                 action, detail = "allow", self.allowed[body] + " [cached]"
@@ -251,19 +323,34 @@ class Guard:
         if method == "initialize":
             self.has_ui = bool(params.get("has_ui"))
             return {
-                "commands": [{"name": "/jev", "description": "Show the last 10 Jev tool-call checks"}],
+                "commands": [{"name": "/jev", "description": "Show recent Jev checks, or run /jev login to add your TypeSafe key"}],
                 "hooks": [{"event": e} for e in ("pre_turn", "pre_tool")],
             }
         if method == "hook/fire":
             return self.on_hook(params)
         if method == "command/run":
-            return {"output": "\n".join(self.history) or "No tool calls checked yet.", "is_error": False}
+            output, is_error = self.run_command((params.get("args") or "").strip())
+            return {"output": output, "is_error": is_error}
         return {}
 
 
+def send(message):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+    sys.stdout.flush()
+
+
+def call_host(method, params):
+    """Badger sends nothing else to the plugin until it has answered this request."""
+    send({"id": 1, "method": method, "params": params})
+    return json.loads(sys.stdin.readline() or "{}").get("result")
+
+
 def main():
-    guard = Guard(os.environ)
-    for raw in sys.stdin:
+    guard = Guard(os.environ, call_host)
+    while True:
+        raw = sys.stdin.readline()
+        if not raw:
+            break
         if not raw.strip():
             continue
         req = json.loads(raw)
@@ -271,9 +358,7 @@ def main():
             break
         if "id" not in req:
             continue
-        result = guard.handle(req.get("method"), req.get("params") or {})
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}) + "\n")
-        sys.stdout.flush()
+        send({"id": req["id"], "result": guard.handle(req.get("method"), req.get("params") or {})})
 
 
 if __name__ == "__main__":

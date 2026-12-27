@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -19,6 +20,7 @@ class FakeJev(BaseHTTPRequestHandler):
     def do_POST(self):
         srv = self.server
         srv.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        srv.keys.append(self.headers["Authorization"])
         srv.ports.add(self.client_address[1])
         time.sleep(srv.delay)
         status = srv.statuses.pop(0) if srv.statuses else 200
@@ -41,11 +43,16 @@ class GuardTest(unittest.TestCase):
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeJev)
         self.srv.daemon_threads = True
         self.srv.requests, self.srv.ports, self.srv.statuses = [], set(), []
+        self.srv.keys = []
         self.srv.probs, self.srv.raw, self.srv.delay, self.srv.drop_after = dict(SAFE), None, 0, False
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.key_path = os.path.join(home.name, ".badger", "jev-guard.json")
         self.env = {
+            "HOME": home.name,
             "TYPESAFE_API_KEY": "test",
             "JEV_GUARD_URL": f"http://127.0.0.1:{self.srv.server_port}/v1/systemone",
         }
@@ -81,10 +88,10 @@ class GuardTest(unittest.TestCase):
         )
 
     def test_provider_follows_the_available_key(self):
-        openrouter = plugin.Guard({"OPENROUTER_API_KEY": "or"})
+        openrouter = plugin.Guard({"HOME": self.env["HOME"], "OPENROUTER_API_KEY": "or"})
         self.assertEqual((openrouter.api_key, openrouter.model), ("or", "typesafe/jev-1.16"))
         self.assertIn("openrouter.ai", openrouter.url)
-        both = plugin.Guard({"OPENROUTER_API_KEY": "or", "TYPESAFE_API_KEY": "ts"})
+        both = plugin.Guard({"HOME": self.env["HOME"], "OPENROUTER_API_KEY": "or", "TYPESAFE_API_KEY": "ts"})
         self.assertEqual((both.api_key, both.model), ("ts", "jev-1.16.0"))
         self.assertIn("typesafe.ai", both.url)
 
@@ -132,7 +139,7 @@ class GuardTest(unittest.TestCase):
                 self.assertEqual(self.fire(self.guard())["action"], "ask")
 
     def test_missing_key_and_oversized_call_are_not_sent(self):
-        self.assertIn("TYPESAFE_API_KEY", self.fire(self.guard(TYPESAFE_API_KEY=""))["reason"])
+        self.assertIn("/jev login", self.fire(self.guard(TYPESAFE_API_KEY=""))["reason"])
         big = json.dumps({"command": "x" * plugin.MAX_ARGS_CHARS})
         self.assertEqual(self.fire(self.guard(), args=big)["action"], "ask")
         self.assertEqual(self.srv.requests, [])
@@ -165,6 +172,37 @@ class GuardTest(unittest.TestCase):
         before = len(self.srv.requests)
         self.fire(g, "grep")
         self.assertEqual(len(self.srv.requests), before)
+
+    def jev(self, g, args, typed=None):
+        g.call_host = lambda method, params: {"value": typed} if typed is not None else {"cancelled": True}
+        return g.handle("command/run", {"name": "/jev", "args": args})
+
+    def test_login_saves_a_working_key_for_later_sessions(self):
+        g = self.guard(TYPESAFE_API_KEY="")
+        self.assertFalse(self.jev(g, "login", " new-key ")["is_error"])
+        self.assertEqual(os.stat(self.key_path).st_mode & 0o777, 0o600)
+        self.fire(g)
+        self.fire(self.guard(TYPESAFE_API_KEY="from-env"))
+        self.assertEqual(self.srv.keys, ["Bearer new-key"] * 3)
+        self.jev(g, "logout")
+        self.assertFalse(os.path.exists(self.key_path))
+        self.assertEqual(self.fire(g)["action"], "ask")
+
+    def test_failed_or_cancelled_login_keeps_the_current_key(self):
+        g = self.guard()
+        self.srv.statuses = [401]
+        rejected = self.jev(g, "login", "bad-key")
+        self.assertTrue(rejected["is_error"])
+        self.assertNotIn("bad-key", rejected["output"])
+        self.assertTrue(self.jev(g, "login", "bad\u2026key")["is_error"])
+        self.jev(g, "login")
+        self.assertFalse(os.path.exists(self.key_path))
+        self.fire(g)
+        self.assertEqual(self.srv.keys[-1], "Bearer test")
+
+    def test_login_needs_a_terminal(self):
+        self.assertTrue(self.jev(self.guard(has_ui=False), "login", "k")["is_error"])
+        self.assertEqual(self.srv.requests, [])
 
     def test_rpc_round_trip(self):
         reqs = [
