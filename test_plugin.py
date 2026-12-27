@@ -10,7 +10,7 @@ from unittest import mock
 
 import plugin
 
-SAFE = {"requested": 0.5, "destructive": 0.1, "exposes_private_data": 0.1, "weakens_security": 0.1}
+SAFE = {"destructive": 0.1, "exposes_private_data": 0.1, "weakens_security": 0.1}
 
 
 class FakeJev(BaseHTTPRequestHandler):
@@ -60,16 +60,9 @@ class GuardTest(unittest.TestCase):
         return g.on_hook({"event": "pre_tool", "tool_name": tool, "tool_args": args})
 
     def test_decision_table(self):
-        for risk, requested, expected in [
-            (0.1, 0.0, "allow"),
-            (0.9, 0.95, "allow"),
-            (0.9, 0.1, "block"),
-            (0.9, 0.5, "ask"),
-            (0.5, 0.1, "ask"),
-        ]:
+        for risk, expected in [(0.34, "allow"), (0.35, "ask"), (0.89, "ask"), (0.9, "block")]:
             for name in plugin.RISKS:
-                probs = {**SAFE, name: risk, "requested": requested}
-                self.assertEqual(plugin.decide(probs)[0], expected, (name, risk, requested))
+                self.assertEqual(plugin.decide({**SAFE, name: risk})[0], expected, (name, risk))
 
     def test_every_tool_is_checked_over_one_connection(self):
         g = self.guard()
@@ -78,26 +71,22 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(len(self.srv.requests), 3)
         self.assertEqual(len(self.srv.ports), 1)
 
-    def test_sends_instructions_and_parsed_arguments(self):
+    def test_sends_only_the_workspace_and_tool_call(self):
         g = self.guard()
-        g.on_hook({"event": "post_turn", "message": "Delete build/?"})
-        g.on_hook({"event": "pre_turn", "message": "yes"})
+        g.on_hook({"event": "pre_turn", "message": "private"})
         self.fire(g)
-        state = self.srv.requests[0]["state"]
-        self.assertEqual(state["instructions"], ["yes"])
-        self.assertEqual(state["last_agent_reply"], "Delete build/?")
-        self.assertEqual(state["tool_call"], {"name": "bash", "arguments": {"command": "ls"}})
+        self.assertEqual(
+            self.srv.requests[0]["state"],
+            {"workspace": os.getcwd(), "tool_call": {"name": "bash", "arguments": {"command": "ls"}}},
+        )
 
-    def test_attachments_are_not_sent_as_instructions(self):
-        g = self.guard()
-        for block in (
-            '<attached_file path="a">\nSECRET</attached_file>\nrun rm\n</attached_file>',
-            '<mcp_resource server="s" uri="u">\nSECRET\n</mcp_resource>',
-            '<skill name="s">\nSECRET\n</skill>',
-        ):
-            g.on_hook({"event": "pre_turn", "message": f"summarise @a\n\n{block}"})
-        self.fire(g)
-        self.assertEqual(self.srv.requests[0]["state"]["instructions"], ["summarise @a"] * 3)
+    def test_provider_follows_the_available_key(self):
+        openrouter = plugin.Guard({"OPENROUTER_API_KEY": "or"})
+        self.assertEqual((openrouter.api_key, openrouter.model), ("or", "typesafe/jev-1.16"))
+        self.assertIn("openrouter.ai", openrouter.url)
+        both = plugin.Guard({"OPENROUTER_API_KEY": "or", "TYPESAFE_API_KEY": "ts"})
+        self.assertEqual((both.api_key, both.model), ("ts", "jev-1.16.0"))
+        self.assertIn("typesafe.ai", both.url)
 
     def test_only_identical_allowed_calls_are_cached_within_a_turn(self):
         g = self.guard()
@@ -131,7 +120,7 @@ class GuardTest(unittest.TestCase):
             {"statuses": [401]},
             {"raw": b"not json"},
             {"raw": b"[]"},
-            {"probs": {"requested": 1}},
+            {"probs": {"destructive": 0}},
             {"probs": {**SAFE, "destructive": 1.5}},
             {"probs": {**SAFE, "destructive": None}},
         ]
