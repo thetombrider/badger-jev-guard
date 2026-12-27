@@ -40,7 +40,7 @@ and caches identical allowed calls until the next user message.
 | `TYPESAFE_API_KEY` | Required. |
 | `JEV_GUARD_SKIP_TOOLS` | Comma-separated tools to run without a check. Empty by default. |
 | `JEV_GUARD_ON_ERROR=allow` | Allow calls when Jev cannot check them. |
-| `JEV_GUARD_URL` | Use another endpoint, such as `https://api.us.typesafe.ai/v1/systemone`. |
+| `JEV_GUARD_URL` | Use another endpoint, such as `https://api.us.typesafe.ai/v1/systemone`. Must be HTTPS unless local. |
 
 ## Limits
 

@@ -17,6 +17,7 @@ DEFAULT_URL = "https://api.typesafe.ai/v1/systemone"
 
 # Must stay below Badger's 30 s plugin timeout, after which the host allows the call.
 DEADLINE_SEC = 5.0
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 RETRY_STATUSES = (429, 529)
 RETRY_DELAY_SEC = 0.25
 
@@ -93,6 +94,8 @@ class JevClient:
     def connect(self):
         if self.conn is None:
             is_https = self.url.scheme == "https"
+            if not is_https and self.url.hostname not in LOOPBACK_HOSTS:
+                raise JevError("JEV_GUARD_URL must use https")
             cls = http.client.HTTPSConnection if is_https else http.client.HTTPConnection
             conn = cls(self.url.netloc, timeout=DEADLINE_SEC)
             conn.connect()
@@ -107,7 +110,7 @@ class JevClient:
         with self.lock:
             try:
                 self.connect()
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException, JevError):
                 self.close()
 
     def post(self, body):

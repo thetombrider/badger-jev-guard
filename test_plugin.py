@@ -148,6 +148,13 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.fire(self.guard(), args=big)["action"], "ask")
         self.assertEqual(self.srv.requests, [])
 
+    def test_remote_http_endpoint_is_refused(self):
+        g = self.guard(JEV_GUARD_URL="http://jev.example.com/v1/systemone")
+        g.client.warm_up()
+        result = self.fire(g)
+        self.assertEqual(result["action"], "ask")
+        self.assertIn("must use https", result["reason"])
+
     def test_deadline_then_recovery(self):
         g = self.guard()
         self.srv.delay = 1
