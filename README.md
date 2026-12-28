@@ -1,6 +1,6 @@
 # jev-guard
 
-Checks every tool call with [TypeSafe's Jev](https://docs.typesafe.ai) before Badger runs it.
+A [Badger](https://github.com/thetombrider/badger) plugin that checks every tool call with [TypeSafe's Jev](https://docs.typesafe.ai) before it runs.
 It needs Python 3 and an OpenRouter or TypeSafe API key, and has no other dependencies.
 
 ## Install
@@ -59,5 +59,5 @@ and caches identical allowed calls until the next user message.
 ## Test
 
 ```sh
-cd examples/plugins/jev-guard && python3 -m unittest
+python3 -m unittest
 ```
