@@ -6,8 +6,7 @@ It needs Python 3 and an OpenRouter or TypeSafe API key, and has no other depend
 ## Install
 
 ```sh
-mkdir -p ~/.badger/plugins
-cp -R examples/plugins/jev-guard ~/.badger/plugins/
+badger plugin add thetombrider/badger-jev-guard
 ```
 
 Start Badger and run `/jev login` to paste your TypeSafe API key. The plugin checks it with Jev and
